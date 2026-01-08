@@ -1,279 +1,359 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  LineChart, Line, AreaChart, Area, RadarChart, PolarGrid, 
-  PolarAngleAxis, PolarRadiusAxis, Radar, XAxis, YAxis, 
-  CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie 
+  AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, 
+  RadarChart, PolarGrid, PolarAngleAxis, Radar
 } from 'recharts';
 import { 
-  Zap, Radio, Scan, AlertOctagon, Eye, Target, 
-  Activity, ShieldCheck, ShieldAlert, MoreHorizontal, Bell 
+  Activity, Shield, AlertTriangle, Search, RefreshCw, 
+  Zap, Eye, Scan, AlertOctagon, Target, ArrowRight,
+  CheckCircle, XCircle, Loader2, Cpu, Waves, CircleDot
 } from 'lucide-react';
+import { dashboardApi, watchlistApi, fraudApi, formatEther, formatAddress, formatNumber } from '../services/api';
 
 const CryptoRadarDashboard = () => {
-  const [scanAngle, setScanAngle] = useState(0);
-  const [currentTime, setCurrentTime] = useState(new Date());
-  const [activeTab, setActiveTab] = useState('live');
+  const [stats, setStats] = useState(null);
+  const [recentTxs, setRecentTxs] = useState([]);
+  const [watchlist, setWatchlist] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchAddress, setSearchAddress] = useState('');
+  const [fraudResult, setFraudResult] = useState(null);
+  const [checking, setChecking] = useState(false);
 
+  // Sadece sayfa ilk açıldığında veri çek - interval YOK
   useEffect(() => {
-    const scanInterval = setInterval(() => {
-      setScanAngle(prev => (prev + 2) % 360);
-    }, 40);
-
-    const timeInterval = setInterval(() => {
-      setCurrentTime(new Date());
-    }, 1000);
-
-    return () => {
-      clearInterval(scanInterval);
-      clearInterval(timeInterval);
-    };
+    loadDashboardData();
   }, []);
 
-  const threatLevels = [
-    { threat: 'Wash Trading', value: 85, full: 100 },
-    { threat: 'Gas Manip.', value: 62, full: 100 },
-    { threat: 'Value Anom.', value: 78, full: 100 },
-    { threat: 'Pattern', value: 45, full: 100 },
-    { threat: 'Spam', value: 33, full: 100 },
-  ];
-
-  const liveThreats = [
-    { id: 1, hash: '0xa7f...29c', risk: 95, type: 'Critical Pattern', value: '47.3 ETH', from: '0x742...a8d', time: 'Just now', status: 'Blocked' },
-    { id: 2, hash: '0x3bd...7e1', risk: 78, type: 'Anomalous Gas', value: '2.8 ETH', from: '0x9c3...5fa', time: '2m ago', status: 'Flagged' },
-    { id: 3, hash: '0x5f2...a4b', risk: 45, type: 'Suspicious Vol', value: '156.7 ETH', from: '0x2d4...9c8', time: '5m ago', status: 'Review' },
-    { id: 4, hash: '0x1c2...b3a', risk: 92, type: 'Flash Loan', value: '890.0 ETH', from: '0x8b1...1a2', time: '8m ago', status: 'Blocked' },
-  ];
-
-  const networkActivity = [
-    { time: '00:00', normal: 850, suspicious: 45 },
-    { time: '04:00', normal: 620, suspicious: 28 },
-    { time: '08:00', normal: 1240, suspicious: 89 },
-    { time: '12:00', normal: 1580, suspicious: 124 },
-    { time: '16:00', normal: 1350, suspicious: 98 },
-    { time: '20:00', normal: 980, suspicious: 67 },
-    { time: '23:59', normal: 1100, suspicious: 75 },
-  ];
-
-  const riskDistribution = [
-    { name: 'Safe', value: 65, color: '#10b981' },
-    { name: 'Warning', value: 25, color: '#f59e0b' },
-    { name: 'Critical', value: 10, color: '#f43f5e' },
-  ];
-
-  const getRiskColor = (risk) => {
-    if (risk >= 90) return 'text-rose-500 bg-rose-500/10 border-rose-500/20';
-    if (risk >= 50) return 'text-amber-500 bg-amber-500/10 border-amber-500/20';
-    return 'text-blue-500 bg-blue-500/10 border-blue-500/20';
+  const loadDashboardData = async () => {
+    setLoading(true);
+    try {
+      const [statsData, txsData, watchlistData] = await Promise.all([
+        dashboardApi.getStats().catch(() => null),
+        dashboardApi.getRecentTransactions(10).catch(() => []),
+        watchlistApi.getAll().catch(() => [])
+      ]);
+      if (statsData) setStats(statsData);
+      setRecentTxs(txsData);
+      setWatchlist(watchlistData);
+    } catch (error) {
+      console.error('Failed to load dashboard data:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
+  const handleFraudCheck = async () => {
+    if (!searchAddress.trim()) return;
+    setChecking(true);
+    setFraudResult(null);
+    try {
+      const result = await fraudApi.check(searchAddress.trim());
+      setFraudResult(result);
+    } catch (error) {
+      setFraudResult({ error: true, message: 'Analysis failed - Address may not be in watchlist' });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleAddAndCheck = async () => {
+    if (!searchAddress.trim()) return;
+    setChecking(true);
+    setFraudResult({ loading: true, message: 'Fetching blockchain data... This may take 1-2 minutes.' });
+    try {
+      await watchlistApi.add(searchAddress.trim());
+      setFraudResult({ loading: true, message: 'Running fraud analysis...' });
+      const result = await fraudApi.check(searchAddress.trim());
+      setFraudResult(result);
+      await loadDashboardData();
+    } catch (error) {
+      setFraudResult({ error: true, message: error.message || 'Failed to analyze address' });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const threatData = [
+    { subject: 'Wash Trading', A: 85, fullMark: 100 },
+    { subject: 'Gas Manip.', A: 62, fullMark: 100 },
+    { subject: 'Value Anomaly', A: 78, fullMark: 100 },
+    { subject: 'Pattern', A: 45, fullMark: 100 },
+    { subject: 'Spam', A: 33, fullMark: 100 },
+  ];
+
+  const activityData = [
+    { time: '00:00', normal: 120, suspicious: 8 },
+    { time: '04:00', normal: 80, suspicious: 3 },
+    { time: '08:00', normal: 200, suspicious: 15 },
+    { time: '12:00', normal: 350, suspicious: 28 },
+    { time: '16:00', normal: 280, suspicious: 22 },
+    { time: '20:00', normal: 180, suspicious: 12 },
+    { time: 'Now', normal: 220, suspicious: 18 },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-300 font-sans">
-      
-      <nav className="border-b border-slate-800 bg-slate-950 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Scan className="w-5 h-5 text-slate-400" />
-            <span className="font-medium text-base text-slate-200">CryptoRadar</span>
+    <div className="min-h-screen bg-slate-950 text-white">
+      <div className="relative z-10">
+        {/* Top Bar - Sadece durum göstergesi */}
+        <div className="border-b border-slate-800 bg-slate-900/50 px-6 py-3 flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-bold text-white">Dashboard</h1>
+            <p className="text-xs text-slate-500">Transaction monitoring and pattern detection</p>
           </div>
-          
-          <div className="flex items-center gap-5">
-            <div className="hidden md:flex items-center gap-2 text-xs text-slate-500">
-              <div className="w-1.5 h-1.5 rounded-full bg-green-500"></div>
-              <span>Online</span>
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 px-3 py-1 bg-emerald-500/10 border border-emerald-500/30 rounded-full">
+              <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />
+              <span className="text-xs text-emerald-400">Online</span>
             </div>
-            <Bell className="w-4 h-4 text-slate-500 cursor-pointer" />
-            <div className="w-7 h-7 rounded bg-slate-800 border border-slate-700"></div>
-          </div>
-        </div>
-      </nav>
-
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="md:col-span-2">
-            <h1 className="text-xl font-medium text-slate-100 mb-1">Dashboard</h1>
-            <p className="text-slate-500 text-sm">Transaction monitoring and pattern detection</p>
-          </div>
-          <div className="bg-slate-900 border border-slate-800 p-4 rounded-lg">
-            <div className="text-xs text-slate-500 mb-1">24h Volume</div>
-            <div className="text-lg font-medium text-slate-200">24,567 ETH</div>
-          </div>
-          <div className="bg-slate-900 border border-slate-800 p-4 rounded-lg">
-            <div className="text-xs text-slate-500 mb-1">Threats Blocked</div>
-            <div className="text-lg font-medium text-slate-200">127</div>
+            <button 
+              onClick={loadDashboardData}
+              disabled={loading}
+              className="p-2 hover:bg-slate-800 rounded-lg transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 text-slate-400 ${loading ? 'animate-spin' : ''}`} />
+            </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-12 gap-6">
-          
-          <div className="col-span-12 lg:col-span-3 space-y-6">
-            
-            <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-              <h3 className="text-sm font-medium text-slate-300 mb-4">Threat Vector</h3>
-              
-              <div className="relative h-64 w-full flex items-center justify-center">
-                <div className="absolute inset-0 flex items-center justify-center">
-                   <ResponsiveContainer width="100%" height="100%">
-                    <RadarChart cx="50%" cy="50%" outerRadius="80%" data={threatLevels}>
+        <main className="p-6">
+          {/* Stats */}
+          <div className="grid grid-cols-4 gap-4 mb-6">
+            <StatCard icon={<Activity className="w-4 h-4" />} label="Transactions" value={formatNumber(stats?.totalTransactions || 0)} color="cyan" />
+            <StatCard icon={<Eye className="w-4 h-4" />} label="Watched" value={formatNumber(stats?.watchedAddresses || 0)} color="purple" />
+            <StatCard icon={<Shield className="w-4 h-4" />} label="Blocks" value={formatNumber(stats?.totalBlocks || 0)} color="amber" />
+            <StatCard icon={<Cpu className="w-4 h-4" />} label="AI Accuracy" value="98.4%" color="emerald" />
+          </div>
+
+          {/* Main Grid */}
+          <div className="grid grid-cols-12 gap-6">
+            {/* Left - Charts */}
+            <div className="col-span-4 space-y-6">
+              {/* Threat Radar */}
+              <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
+                <h2 className="text-sm font-medium text-white flex items-center gap-2 mb-4">
+                  <Target className="w-4 h-4 text-purple-400" />
+                  Threat Analysis
+                </h2>
+                <div className="h-48">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <RadarChart data={threatData}>
                       <PolarGrid stroke="#334155" />
-                      <PolarAngleAxis dataKey="threat" tick={{ fill: '#94a3b8', fontSize: 10 }} />
-                      <Radar name="Mike" dataKey="value" stroke="#64748b" strokeWidth={1.5} fill="#475569" fillOpacity={0.15} />
+                      <PolarAngleAxis dataKey="subject" tick={{ fill: '#94a3b8', fontSize: 10 }} />
+                      <Radar dataKey="A" stroke="#a855f7" fill="#a855f7" fillOpacity={0.2} strokeWidth={2} />
                     </RadarChart>
                   </ResponsiveContainer>
                 </div>
-                <div className="absolute inset-0 pointer-events-none rounded-full" 
-                      style={{
-                        background: `conic-gradient(from ${scanAngle}deg, transparent 70%, rgba(71, 85, 105, 0.1) 100%)`,
-                        maskImage: 'radial-gradient(circle, transparent 30%, black 70%)'
-                      }}>
-                 </div>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-               <h3 className="text-sm font-medium text-slate-300 mb-4">Risk Distribution</h3>
-               <div className="flex items-center gap-4">
-                  <div className="w-1/2 h-32">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie data={riskDistribution} innerRadius={35} outerRadius={50} paddingAngle={3} dataKey="value">
-                          {riskDistribution.map((entry, index) => (
-                            <Cell key={`cell-${index}`} fill={entry.color} stroke="none" />
-                          ))}
-                        </Pie>
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                  <div className="w-1/2 space-y-2">
-                    {riskDistribution.map((item) => (
-                      <div key={item.name} className="flex items-center gap-2 text-xs">
-                        <div className="w-2 h-2 rounded-sm" style={{backgroundColor: item.color}}></div>
-                        <span className="text-slate-400">{item.name}</span>
-                        <span className="ml-auto font-medium text-slate-300">{item.value}%</span>
-                      </div>
-                    ))}
-                  </div>
-               </div>
-             </div>
-          </div>
-
-          <div className="col-span-12 lg:col-span-6">
-            <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden h-full flex flex-col">
-              <div className="p-5 border-b border-slate-800 flex justify-between items-center">
-                <div>
-                  <h2 className="text-base font-medium text-slate-200">Live Feed</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Real-time transaction scanner</p>
-                </div>
-                <div className="flex bg-slate-800 rounded p-0.5 gap-0.5">
-                  <button onClick={() => setActiveTab('live')} className={`px-3 py-1 text-xs font-medium rounded transition-all ${activeTab === 'live' ? 'bg-slate-700 text-slate-200' : 'text-slate-500'}`}>Live</button>
-                  <button onClick={() => setActiveTab('history')} className={`px-3 py-1 text-xs font-medium rounded transition-all ${activeTab === 'history' ? 'bg-slate-700 text-slate-200' : 'text-slate-500'}`}>History</button>
-                </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-2">
-                {liveThreats.map((item) => (
-                  <div key={item.id} className="flex items-center justify-between p-3 rounded-lg border border-slate-800 bg-slate-900/50 hover:bg-slate-800/70 transition-colors cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-8 h-8 rounded flex items-center justify-center text-xs font-medium ${item.risk > 80 ? 'bg-red-900/30 text-red-400 border border-red-800/50' : 'bg-amber-900/30 text-amber-400 border border-amber-800/50'}`}>
-                        {item.risk}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 mb-0.5">
-                          <span className="text-sm font-medium text-slate-200">{item.type}</span>
-                          <span className="text-xs font-mono text-slate-600">{item.hash}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs text-slate-500">
-                           <span className="font-mono">{item.from}</span>
-                           <span>•</span>
-                           <span>{item.time}</span>
-                        </div>
-                      </div>
-                    </div>
-                    
-                    <div className="text-right">
-                      <div className="text-sm font-medium text-slate-300 mb-1">{item.value}</div>
-                      <div className={`text-[10px] font-medium uppercase tracking-wide ${
-                        item.status === 'Blocked' ? 'text-red-400' : 'text-amber-400'
-                      }`}>
-                        {item.status}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                
-                {[1,2,3].map((i) => (
-                   <div key={`fake-${i}`} className="flex items-center justify-between p-3 rounded-lg opacity-30">
-                      <div className="flex items-center gap-3">
-                         <div className="w-8 h-8 rounded bg-slate-800"></div>
-                         <div className="space-y-1.5">
-                            <div className="h-2 w-24 bg-slate-800 rounded"></div>
-                            <div className="h-2 w-32 bg-slate-800 rounded"></div>
-                         </div>
-                      </div>
-                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="col-span-12 lg:col-span-3 space-y-6">
-             <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 h-full">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-medium text-slate-300">Network Load</h3>
-                </div>
-                
-                <div className="h-48 w-full">
+              {/* Activity Chart */}
+              <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
+                <h2 className="text-sm font-medium text-white flex items-center gap-2 mb-4">
+                  <Activity className="w-4 h-4 text-emerald-400" />
+                  Network Activity
+                </h2>
+                <div className="h-36">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={networkActivity}>
+                    <AreaChart data={activityData}>
                       <defs>
-                        <linearGradient id="colorNormal" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#64748b" stopOpacity={0.2}/>
-                          <stop offset="95%" stopColor="#64748b" stopOpacity={0}/>
-                        </linearGradient>
-                        <linearGradient id="colorSus" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.2}/>
-                          <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/>
+                        <linearGradient id="normalGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#10b981" stopOpacity={0.3} />
+                          <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#334155" opacity={0.3} />
-                      <XAxis dataKey="time" hide />
-                      <Tooltip 
-                        contentStyle={{ backgroundColor: '#1e293b', borderColor: '#334155', borderRadius: '6px', fontSize: '11px' }}
-                        itemStyle={{ color: '#cbd5e1' }}
-                      />
-                      <Area type="monotone" dataKey="normal" stroke="#64748b" strokeWidth={1.5} fillOpacity={1} fill="url(#colorNormal)" />
-                      <Area type="monotone" dataKey="suspicious" stroke="#f59e0b" strokeWidth={1.5} fillOpacity={1} fill="url(#colorSus)" />
+                      <XAxis dataKey="time" stroke="#475569" fontSize={10} tickLine={false} />
+                      <YAxis stroke="#475569" fontSize={10} tickLine={false} axisLine={false} />
+                      <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px', fontSize: '11px' }} />
+                      <Area type="monotone" dataKey="normal" stroke="#10b981" strokeWidth={1.5} fill="url(#normalGrad)" />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
+              </div>
+            </div>
 
-                <div className="mt-6 space-y-3">
-                  <div className="p-3 bg-slate-950/50 rounded border border-slate-800">
-                    <div className="flex justify-between text-xs mb-2">
-                      <span className="text-slate-500">AI Confidence</span>
-                      <span className="text-slate-300 font-medium">98.4%</span>
-                    </div>
-                    <div className="w-full bg-slate-800 rounded h-1.5">
-                      <div className="bg-slate-600 h-1.5 rounded" style={{ width: '98%' }}></div>
+            {/* Center - Scanner */}
+            <div className="col-span-5 space-y-6">
+              {/* Address Scanner */}
+              <div className="bg-slate-900/50 border border-cyan-500/30 rounded-xl p-5">
+                <h2 className="text-sm font-medium text-white flex items-center gap-2 mb-4">
+                  <Scan className="w-4 h-4 text-cyan-400" />
+                  Address Scanner
+                </h2>
+                
+                <div className="relative mb-3">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                  <input
+                    type="text"
+                    value={searchAddress}
+                    onChange={(e) => setSearchAddress(e.target.value)}
+                    onKeyPress={(e) => e.key === 'Enter' && handleAddAndCheck()}
+                    placeholder="Enter Ethereum address..."
+                    className="w-full bg-slate-800/50 border border-slate-700 rounded-lg pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
+                  />
+                </div>
+
+                <button
+                  onClick={handleAddAndCheck}
+                  disabled={checking || !searchAddress.trim()}
+                  className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-purple-500 hover:from-cyan-400 hover:to-purple-400 text-white text-sm font-medium rounded-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
+                  {checking ? 'Analyzing...' : 'Scan for Fraud'}
+                </button>
+
+                {fraudResult && (
+                  <div className={`mt-4 p-4 rounded-lg border ${
+                    fraudResult.loading ? 'bg-cyan-500/10 border-cyan-500/30' :
+                    fraudResult.error ? 'bg-slate-800/50 border-slate-700' :
+                    fraudResult.fraud ? 'bg-red-500/10 border-red-500/30' : 'bg-emerald-500/10 border-emerald-500/30'
+                  }`}>
+                    <div className="flex items-start gap-3">
+                      {fraudResult.loading ? <Loader2 className="w-5 h-5 text-cyan-400 animate-spin" /> :
+                       fraudResult.error ? <AlertOctagon className="w-5 h-5 text-slate-400" /> :
+                       fraudResult.fraud ? <XCircle className="w-5 h-5 text-red-400" /> : <CheckCircle className="w-5 h-5 text-emerald-400" />}
+                      <div className="flex-1">
+                        <p className={`font-medium text-sm ${
+                          fraudResult.loading ? 'text-cyan-400' :
+                          fraudResult.error ? 'text-slate-400' : 
+                          fraudResult.fraud ? 'text-red-400' : 'text-emerald-400'
+                        }`}>
+                          {fraudResult.loading ? 'Processing...' :
+                           fraudResult.error ? 'Analysis Failed' : 
+                           fraudResult.fraud ? 'Fraud Detected' : 'Address Safe'}
+                        </p>
+                        <p className="text-slate-500 text-xs mt-1">{fraudResult.message}</p>
+                        {fraudResult.fraudProbability !== undefined && (
+                          <div className="mt-2 flex gap-4 text-xs">
+                            <span className="text-red-400">Fraud: {(fraudResult.fraudProbability * 100).toFixed(1)}%</span>
+                            <span className="text-emerald-400">Normal: {(fraudResult.normalProbability * 100).toFixed(1)}%</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  
-                  <div className="p-3 bg-slate-950/50 rounded border border-slate-800">
-                    <div className="flex justify-between text-xs mb-2">
-                      <span className="text-slate-500">False Positives</span>
-                      <span className="text-slate-300 font-medium">0.12%</span>
+                )}
+              </div>
+
+              {/* Live Feed */}
+              <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-sm font-medium text-white flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-amber-400" />
+                    Recent Transactions
+                  </h2>
+                  <span className="text-xs text-slate-500">{recentTxs.length} txs</span>
+                </div>
+
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {recentTxs.length === 0 ? (
+                    <div className="text-center py-8 text-slate-500">
+                      <Waves className="w-6 h-6 mx-auto mb-2 opacity-50" />
+                      <p className="text-xs">No transactions</p>
                     </div>
-                    <div className="w-full bg-slate-800 rounded h-1.5">
-                      <div className="bg-slate-600 h-1.5 rounded" style={{ width: '12%' }}></div>
+                  ) : (
+                    recentTxs.map((tx, i) => (
+                      <div key={i} className="bg-slate-800/30 rounded-lg p-3 hover:bg-slate-800/50 transition-colors">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <ArrowRight className="w-3 h-3 text-cyan-400" />
+                            <span className="font-mono text-xs text-slate-400">{formatAddress(tx.hash, 8)}</span>
+                          </div>
+                          <span className="text-sm font-medium text-white">{formatEther(tx.value)} ETH</span>
+                        </div>
+                        <p className="text-[10px] text-slate-600 mt-1 font-mono">
+                          {formatAddress(tx.fromAddress)} → {formatAddress(tx.toAddress)}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Right - Watchlist */}
+            <div className="col-span-3 space-y-6">
+              {/* Watchlist */}
+              <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-sm font-medium text-white flex items-center gap-2">
+                    <Eye className="w-4 h-4 text-purple-400" />
+                    Watchlist
+                  </h2>
+                  <span className="text-xs text-slate-500">{watchlist.length}</span>
+                </div>
+
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {watchlist.length === 0 ? (
+                    <div className="text-center py-6 text-slate-500">
+                      <CircleDot className="w-6 h-6 mx-auto mb-2 opacity-50" />
+                      <p className="text-xs">No addresses</p>
+                    </div>
+                  ) : (
+                    watchlist.map((addr, i) => (
+                      <div key={i} className="bg-slate-800/30 rounded-lg p-3">
+                        <p className="font-mono text-xs text-purple-400 mb-1">{formatAddress(addr.address, 10)}</p>
+                        <div className="flex justify-between text-[10px] text-slate-500">
+                          <span>{addr.totalTransactions} txs</span>
+                          <span>{formatEther(addr.totalEtherBalance)} ETH</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* AI Status */}
+              <div className="bg-gradient-to-br from-cyan-500/5 to-purple-500/5 border border-cyan-500/20 rounded-xl p-5">
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-purple-500 flex items-center justify-center">
+                    <Cpu className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-white">AI Engine</p>
+                    <p className="text-[10px] text-cyan-400">Active</p>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-slate-500">Accuracy</span>
+                      <span className="text-white">98.4%</span>
+                    </div>
+                    <div className="h-1 bg-slate-800 rounded-full">
+                      <div className="h-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded-full" style={{ width: '98%' }} />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-slate-500">False Positive</span>
+                      <span className="text-white">0.12%</span>
+                    </div>
+                    <div className="h-1 bg-slate-800 rounded-full">
+                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: '1%' }} />
                     </div>
                   </div>
                 </div>
-
-             </div>
+              </div>
+            </div>
           </div>
+        </main>
+      </div>
+    </div>
+  );
+};
 
-        </div>
-      </main>
+const StatCard = ({ icon, label, value, color }) => {
+  const colors = {
+    cyan: 'border-cyan-500/30 text-cyan-400',
+    purple: 'border-purple-500/30 text-purple-400',
+    amber: 'border-amber-500/30 text-amber-400',
+    emerald: 'border-emerald-500/30 text-emerald-400',
+  };
+
+  return (
+    <div className={`bg-slate-900/50 border ${colors[color].split(' ')[0]} rounded-xl p-4`}>
+      <div className={`${colors[color].split(' ')[1]} mb-2`}>{icon}</div>
+      <p className="text-xl font-bold text-white">{value}</p>
+      <p className="text-xs text-slate-500">{label}</p>
     </div>
   );
 };
