@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Filter, Download, ArrowUpDown, AlertTriangle, CheckCircle, ExternalLink, ChevronLeft, ChevronRight, RefreshCw, Zap } from 'lucide-react';
 import { dashboardApi, formatEther, formatAddress, formatGwei } from '../services/api';
+import CopyableAddress from '../components/CopyableAddress';
 
 const TransactionsDashboard = () => {
   const [transactions, setTransactions] = useState([]);
@@ -30,12 +31,14 @@ const TransactionsDashboard = () => {
 
   const filteredTransactions = transactions
     .filter(tx => {
+      // Value 0 olanları filtrele
+      const hasValue = tx.value && Number(tx.value) > 0;
       const matchesSearch = !searchTerm || 
         tx.hash?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         tx.fromAddress?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         tx.toAddress?.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesToken = filterToken === 'all' || tx.token === filterToken;
-      return matchesSearch && matchesToken;
+      return hasValue && matchesSearch && matchesToken;
     })
     .sort((a, b) => {
       const multiplier = sortOrder === 'asc' ? 1 : -1;
@@ -183,7 +186,9 @@ const TransactionsDashboard = () => {
                 <div key={i} className="grid grid-cols-12 gap-4 p-4 hover:bg-slate-800/30 transition-colors">
                   {/* Hash */}
                   <div className="col-span-3">
-                    <div className="font-mono text-cyan-400 text-sm mb-1">{formatAddress(tx.hash, 12)}</div>
+                    <div className="mb-1">
+                      <CopyableAddress address={tx.hash} chars={12} className="text-cyan-400 text-sm" />
+                    </div>
                     <div className="flex items-center gap-1">
                       <CheckCircle className="w-3 h-3 text-emerald-500" />
                       <span className="text-xs text-emerald-500">Confirmed</span>
@@ -194,11 +199,11 @@ const TransactionsDashboard = () => {
                   <div className="col-span-3 text-xs">
                     <div className="mb-1">
                       <span className="text-slate-500">From: </span>
-                      <span className="font-mono text-slate-300">{formatAddress(tx.fromAddress)}</span>
+                      <CopyableAddress address={tx.fromAddress} chars={6} className="text-slate-300" />
                     </div>
                     <div>
                       <span className="text-slate-500">To: </span>
-                      <span className="font-mono text-slate-300">{formatAddress(tx.toAddress)}</span>
+                      <CopyableAddress address={tx.toAddress} chars={6} className="text-slate-300" />
                     </div>
                   </div>
 

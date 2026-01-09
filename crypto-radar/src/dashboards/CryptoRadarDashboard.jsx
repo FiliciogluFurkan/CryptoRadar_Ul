@@ -1,14 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { 
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, 
-  RadarChart, PolarGrid, PolarAngleAxis, Radar
+  PieChart, Pie, Cell, BarChart, Bar
 } from 'recharts';
 import { 
-  Activity, Shield, AlertTriangle, Search, RefreshCw, 
-  Zap, Eye, Scan, AlertOctagon, Target, ArrowRight,
-  CheckCircle, XCircle, Loader2, Cpu, Waves, CircleDot
+  Activity, Shield, Search, RefreshCw, 
+  Zap, Eye, Scan, AlertOctagon, ArrowRight,
+  CheckCircle, XCircle, Loader2, Cpu, Waves, CircleDot,
+  TrendingUp, TrendingDown, Users, Coins
 } from 'lucide-react';
-import { dashboardApi, watchlistApi, fraudApi, formatEther, formatAddress, formatNumber } from '../services/api';
+import { dashboardApi, watchlistApi, fraudApi, formatEther, formatEthBalance, formatNumber } from '../services/api';
+import CopyableAddress from '../components/CopyableAddress';
 
 const CryptoRadarDashboard = () => {
   const [stats, setStats] = useState(null);
@@ -73,23 +75,47 @@ const CryptoRadarDashboard = () => {
     }
   };
 
-  const threatData = [
-    { subject: 'Wash Trading', A: 85, fullMark: 100 },
-    { subject: 'Gas Manip.', A: 62, fullMark: 100 },
-    { subject: 'Value Anomaly', A: 78, fullMark: 100 },
-    { subject: 'Pattern', A: 45, fullMark: 100 },
-    { subject: 'Spam', A: 33, fullMark: 100 },
-  ];
+  // Watchlist'ten gerçek istatistikler hesapla
+  const getWatchlistStats = () => {
+    if (watchlist.length === 0) return { totalTx: 0, totalSent: 0, totalReceived: 0, avgBalance: 0 };
+    
+    const totalTx = watchlist.reduce((sum, w) => sum + (w.totalTransactions || 0), 0);
+    const totalSent = watchlist.reduce((sum, w) => sum + Number(w.totalEtherSent || 0), 0);
+    const totalReceived = watchlist.reduce((sum, w) => sum + Number(w.totalEtherReceived || 0), 0);
+    const totalBalance = watchlist.reduce((sum, w) => sum + Number(w.totalEtherBalance || 0), 0);
+    const avgBalance = totalBalance / watchlist.length;
+    
+    // Ortalama değerleri de hesapla (daha anlamlı)
+    const avgSent = totalSent / watchlist.length;
+    const avgReceived = totalReceived / watchlist.length;
+    
+    return { totalTx, totalSent, totalReceived, avgBalance, avgSent, avgReceived };
+  };
 
-  const activityData = [
-    { time: '00:00', normal: 120, suspicious: 8 },
-    { time: '04:00', normal: 80, suspicious: 3 },
-    { time: '08:00', normal: 200, suspicious: 15 },
-    { time: '12:00', normal: 350, suspicious: 28 },
-    { time: '16:00', normal: 280, suspicious: 22 },
-    { time: '20:00', normal: 180, suspicious: 12 },
-    { time: 'Now', normal: 220, suspicious: 18 },
-  ];
+  // Transaction dağılımı (Sent vs Received)
+  const getTxDistribution = () => {
+    const totalSent = watchlist.reduce((sum, w) => sum + (w.sentTnx || 0), 0);
+    const totalReceived = watchlist.reduce((sum, w) => sum + (w.receivedTnx || 0), 0);
+    if (totalSent === 0 && totalReceived === 0) return [];
+    return [
+      { name: 'Sent', value: totalSent, color: '#ef4444' },
+      { name: 'Received', value: totalReceived, color: '#10b981' },
+    ];
+  };
+
+  // Top addresses by transaction count
+  const getTopAddresses = () => {
+    return watchlist
+      .sort((a, b) => (b.totalTransactions || 0) - (a.totalTransactions || 0))
+      .slice(0, 5)
+      .map(w => ({
+        address: w.address.slice(0, 8) + '...',
+        txs: w.totalTransactions || 0,
+        balance: Number(w.totalEtherBalance || 0)
+      }));
+  };
+
+  const wStats = getWatchlistStats();
 
   return (
     <div className="min-h-screen bg-slate-950 text-white">
@@ -121,51 +147,109 @@ const CryptoRadarDashboard = () => {
             <StatCard icon={<Activity className="w-4 h-4" />} label="Transactions" value={formatNumber(stats?.totalTransactions || 0)} color="cyan" />
             <StatCard icon={<Eye className="w-4 h-4" />} label="Watched" value={formatNumber(stats?.watchedAddresses || 0)} color="purple" />
             <StatCard icon={<Shield className="w-4 h-4" />} label="Blocks" value={formatNumber(stats?.totalBlocks || 0)} color="amber" />
-            <StatCard icon={<Cpu className="w-4 h-4" />} label="AI Accuracy" value="98.4%" color="emerald" />
+            <StatCard icon={<Coins className="w-4 h-4" />} label="Total Volume" value={`${formatEthBalance(wStats.totalSent + wStats.totalReceived)} ETH`} color="emerald" />
           </div>
 
           {/* Main Grid */}
           <div className="grid grid-cols-12 gap-6">
             {/* Left - Charts */}
             <div className="col-span-4 space-y-6">
-              {/* Threat Radar */}
+              {/* Watchlist Summary */}
               <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
                 <h2 className="text-sm font-medium text-white flex items-center gap-2 mb-4">
-                  <Target className="w-4 h-4 text-purple-400" />
-                  Threat Analysis
+                  <Coins className="w-4 h-4 text-amber-400" />
+                  Watchlist Summary
                 </h2>
-                <div className="h-48">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <RadarChart data={threatData}>
-                      <PolarGrid stroke="#334155" />
-                      <PolarAngleAxis dataKey="subject" tick={{ fill: '#94a3b8', fontSize: 10 }} />
-                      <Radar dataKey="A" stroke="#a855f7" fill="#a855f7" fillOpacity={0.2} strokeWidth={2} />
-                    </RadarChart>
-                  </ResponsiveContainer>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-slate-800/50 rounded-lg p-3">
+                    <div className="flex items-center gap-2 text-slate-400 mb-1">
+                      <TrendingUp className="w-3 h-3" />
+                      <span className="text-xs">Avg Received</span>
+                    </div>
+                    <p className="text-sm font-bold text-emerald-400">{formatEthBalance(wStats.avgReceived)} ETH</p>
+                  </div>
+                  <div className="bg-slate-800/50 rounded-lg p-3">
+                    <div className="flex items-center gap-2 text-slate-400 mb-1">
+                      <TrendingDown className="w-3 h-3" />
+                      <span className="text-xs">Avg Sent</span>
+                    </div>
+                    <p className="text-sm font-bold text-red-400">{formatEthBalance(wStats.avgSent)} ETH</p>
+                  </div>
+                  <div className="bg-slate-800/50 rounded-lg p-3">
+                    <div className="flex items-center gap-2 text-slate-400 mb-1">
+                      <Activity className="w-3 h-3" />
+                      <span className="text-xs">Total Txs</span>
+                    </div>
+                    <p className="text-sm font-bold text-white">{formatNumber(wStats.totalTx)}</p>
+                  </div>
+                  <div className="bg-slate-800/50 rounded-lg p-3">
+                    <div className="flex items-center gap-2 text-slate-400 mb-1">
+                      <Users className="w-3 h-3" />
+                      <span className="text-xs">Avg Balance</span>
+                    </div>
+                    <p className="text-sm font-bold text-cyan-400">{formatEthBalance(wStats.avgBalance)} ETH</p>
+                  </div>
                 </div>
               </div>
 
-              {/* Activity Chart */}
+              {/* Transaction Distribution Pie */}
               <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
                 <h2 className="text-sm font-medium text-white flex items-center gap-2 mb-4">
-                  <Activity className="w-4 h-4 text-emerald-400" />
-                  Network Activity
+                  <Activity className="w-4 h-4 text-purple-400" />
+                  Transaction Distribution
                 </h2>
                 <div className="h-36">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={activityData}>
-                      <defs>
-                        <linearGradient id="normalGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#10b981" stopOpacity={0.3} />
-                          <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
-                        </linearGradient>
-                      </defs>
-                      <XAxis dataKey="time" stroke="#475569" fontSize={10} tickLine={false} />
-                      <YAxis stroke="#475569" fontSize={10} tickLine={false} axisLine={false} />
-                      <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px', fontSize: '11px' }} />
-                      <Area type="monotone" dataKey="normal" stroke="#10b981" strokeWidth={1.5} fill="url(#normalGrad)" />
-                    </AreaChart>
-                  </ResponsiveContainer>
+                  {getTxDistribution().length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie 
+                          data={getTxDistribution()} 
+                          cx="50%" 
+                          cy="50%" 
+                          innerRadius={30} 
+                          outerRadius={50} 
+                          dataKey="value"
+                          label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
+                        >
+                          {getTxDistribution().map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px', fontSize: '11px' }} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-500 text-xs">
+                      No data - Add addresses to watchlist
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Top Addresses Bar Chart */}
+              <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-5">
+                <h2 className="text-sm font-medium text-white flex items-center gap-2 mb-4">
+                  <Users className="w-4 h-4 text-cyan-400" />
+                  Top Addresses by Txs
+                </h2>
+                <div className="h-32">
+                  {getTopAddresses().length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={getTopAddresses()} layout="vertical">
+                        <XAxis type="number" stroke="#475569" fontSize={9} />
+                        <YAxis type="category" dataKey="address" stroke="#475569" fontSize={9} width={55} />
+                        <Tooltip 
+                          contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px', fontSize: '10px' }}
+                          formatter={(value) => [value, 'Transactions']}
+                        />
+                        <Bar dataKey="txs" fill="#8b5cf6" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-500 text-xs">
+                      No data
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -255,13 +339,15 @@ const CryptoRadarDashboard = () => {
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <ArrowRight className="w-3 h-3 text-cyan-400" />
-                            <span className="font-mono text-xs text-slate-400">{formatAddress(tx.hash, 8)}</span>
+                            <CopyableAddress address={tx.hash} chars={8} className="text-xs text-slate-400" />
                           </div>
                           <span className="text-sm font-medium text-white">{formatEther(tx.value)} ETH</span>
                         </div>
-                        <p className="text-[10px] text-slate-600 mt-1 font-mono">
-                          {formatAddress(tx.fromAddress)} → {formatAddress(tx.toAddress)}
-                        </p>
+                        <div className="flex items-center gap-1 mt-1 text-[10px] text-slate-600">
+                          <CopyableAddress address={tx.fromAddress} chars={6} className="text-slate-600" />
+                          <span>→</span>
+                          <CopyableAddress address={tx.toAddress} chars={6} className="text-slate-600" />
+                        </div>
                       </div>
                     ))
                   )}
@@ -290,10 +376,10 @@ const CryptoRadarDashboard = () => {
                   ) : (
                     watchlist.map((addr, i) => (
                       <div key={i} className="bg-slate-800/30 rounded-lg p-3">
-                        <p className="font-mono text-xs text-purple-400 mb-1">{formatAddress(addr.address, 10)}</p>
-                        <div className="flex justify-between text-[10px] text-slate-500">
+                        <CopyableAddress address={addr.address} chars={10} className="text-xs text-purple-400 mb-1" />
+                        <div className="flex justify-between text-[10px] text-slate-500 mt-1">
                           <span>{addr.totalTransactions} txs</span>
-                          <span>{formatEther(addr.totalEtherBalance)} ETH</span>
+                          <span>{formatEthBalance(addr.totalEtherBalance)} ETH</span>
                         </div>
                       </div>
                     ))
@@ -301,35 +387,29 @@ const CryptoRadarDashboard = () => {
                 </div>
               </div>
 
-              {/* AI Status */}
+              {/* System Info */}
               <div className="bg-gradient-to-br from-cyan-500/5 to-purple-500/5 border border-cyan-500/20 rounded-xl p-5">
                 <div className="flex items-center gap-3 mb-4">
                   <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-purple-500 flex items-center justify-center">
                     <Cpu className="w-4 h-4 text-white" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-white">AI Engine</p>
-                    <p className="text-[10px] text-cyan-400">Active</p>
+                    <p className="text-sm font-medium text-white">AI Fraud Detection</p>
+                    <p className="text-[10px] text-cyan-400">XGBoost Model</p>
                   </div>
                 </div>
                 <div className="space-y-3">
-                  <div>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-slate-500">Accuracy</span>
-                      <span className="text-white">98.4%</span>
-                    </div>
-                    <div className="h-1 bg-slate-800 rounded-full">
-                      <div className="h-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded-full" style={{ width: '98%' }} />
-                    </div>
+                  <div className="bg-slate-800/50 rounded-lg p-3">
+                    <p className="text-xs text-slate-400 mb-1">Model Features</p>
+                    <p className="text-sm text-white">Transaction patterns, value anomalies, timing analysis</p>
                   </div>
-                  <div>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-slate-500">False Positive</span>
-                      <span className="text-white">0.12%</span>
-                    </div>
-                    <div className="h-1 bg-slate-800 rounded-full">
-                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: '1%' }} />
-                    </div>
+                  <div className="bg-slate-800/50 rounded-lg p-3">
+                    <p className="text-xs text-slate-400 mb-1">Data Source</p>
+                    <p className="text-sm text-white">Alchemy API + Local DB</p>
+                  </div>
+                  <div className="flex items-center gap-2 mt-2">
+                    <div className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
+                    <span className="text-xs text-emerald-400">Model Active</span>
                   </div>
                 </div>
               </div>

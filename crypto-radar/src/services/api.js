@@ -57,6 +57,33 @@ export const fraudApi = {
   },
 };
 
+// Fraud History API
+export const fraudHistoryApi = {
+  getAll: async (page = 0, size = 20) => {
+    const response = await fetch(`${API_BASE_URL}/api/fraud-history?page=${page}&size=${size}`);
+    if (!response.ok) throw new Error('Failed to fetch fraud history');
+    return response.json();
+  },
+
+  getByAddress: async (address) => {
+    const response = await fetch(`${API_BASE_URL}/api/fraud-history/address/${encodeURIComponent(address)}`);
+    if (!response.ok) throw new Error('Failed to fetch address history');
+    return response.json();
+  },
+
+  getFraudulent: async () => {
+    const response = await fetch(`${API_BASE_URL}/api/fraud-history/fraudulent`);
+    if (!response.ok) throw new Error('Failed to fetch fraudulent');
+    return response.json();
+  },
+
+  getStats: async () => {
+    const response = await fetch(`${API_BASE_URL}/api/fraud-history/stats`);
+    if (!response.ok) throw new Error('Failed to fetch stats');
+    return response.json();
+  },
+};
+
 // Dashboard API
 export const dashboardApi = {
   getStats: async () => {
@@ -100,6 +127,8 @@ export const transactionsApi = {
 };
 
 // Utility functions
+
+// Wei'den ETH'e çevirir (transaction value'ları için - wei cinsinden gelen değerler)
 export const formatEther = (wei) => {
   if (!wei || wei === '0' || wei === 0) return '0';
   
@@ -114,25 +143,48 @@ export const formatEther = (wei) => {
     
     // Tam kısım
     const wholePart = Number(etherBigInt);
-    // Ondalık kısım (ilk 6 hane)
+    // Ondalık kısım (18 hane precision)
     const decimalPart = Number(remainder) / 1e18;
     
     const ether = wholePart + decimalPart;
     
     if (ether === 0) return '0';
-    if (ether < 0.000001) return '< 0.000001';
-    if (ether < 1) return ether.toFixed(6);
-    if (ether < 1000) return ether.toFixed(4);
-    return ether.toFixed(2);
+    // Küçük değerleri tam göster - scientific notation kullanma
+    if (ether < 0.000001) {
+      // Tüm anlamlı rakamları göster
+      return ether.toFixed(18).replace(/\.?0+$/, '');
+    }
+    if (ether < 1) return ether.toFixed(8).replace(/\.?0+$/, '');
+    if (ether < 1000) return ether.toFixed(6).replace(/\.?0+$/, '');
+    return ether.toFixed(4).replace(/\.?0+$/, '');
   } catch (e) {
     // Fallback: normal Number kullan
     const ether = Number(wei) / 1e18;
     if (isNaN(ether) || ether === 0) return '0';
-    if (ether < 0.000001) return '< 0.000001';
-    if (ether < 1) return ether.toFixed(6);
-    if (ether < 1000) return ether.toFixed(4);
-    return ether.toFixed(2);
+    if (ether < 0.000001) {
+      return ether.toFixed(18).replace(/\.?0+$/, '');
+    }
+    if (ether < 1) return ether.toFixed(8).replace(/\.?0+$/, '');
+    if (ether < 1000) return ether.toFixed(6).replace(/\.?0+$/, '');
+    return ether.toFixed(4).replace(/\.?0+$/, '');
   }
+};
+
+// Zaten ETH cinsinden olan değerleri formatlar (balance, totalEtherSent, totalEtherReceived için)
+// Alchemy API ETH cinsinden döndürüyor, wei değil
+export const formatEthBalance = (eth) => {
+  if (!eth || eth === '0' || eth === 0) return '0';
+
+  const value = Number(eth);
+  if (isNaN(value) || value === 0) return '0';
+
+  // Küçük değerleri tam göster
+  if (Math.abs(value) < 0.000001) {
+    return value.toFixed(18).replace(/\.?0+$/, '');
+  }
+  if (Math.abs(value) < 1) return value.toFixed(8).replace(/\.?0+$/, '');
+  if (Math.abs(value) < 1000) return value.toFixed(6).replace(/\.?0+$/, '');
+  return value.toFixed(4).replace(/\.?0+$/, '');
 };
 
 export const formatAddress = (address, chars = 6) => {
