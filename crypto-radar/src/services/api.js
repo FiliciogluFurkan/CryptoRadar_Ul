@@ -104,6 +104,12 @@ export const dashboardApi = {
     return response.json();
   },
 
+  getAllTransactionsByAddress: async (address) => {
+    const response = await fetch(`${API_BASE_URL}/api/dashboard/transactions/all-by-address?address=${encodeURIComponent(address)}`);
+    if (!response.ok) throw new Error('Failed to fetch all transactions');
+    return response.json();
+  },
+
   getTopAddresses: async (limit = 10) => {
     const response = await fetch(`${API_BASE_URL}/api/dashboard/addresses/top?limit=${limit}`);
     if (!response.ok) throw new Error('Failed to fetch addresses');

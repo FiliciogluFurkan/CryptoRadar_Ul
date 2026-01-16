@@ -22,7 +22,7 @@ app = FastAPI(
 # CORS ayarları (Spring Boot'tan istek alabilmek için)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Üretimde spesifik domain kullanın
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -48,18 +48,38 @@ class FraudCheckRequest(BaseModel):
     numberOfCreatedContracts: Optional[int] = Field(default=0, alias="numberOfCreatedContracts")
     totalEtherSentContracts: Optional[float] = Field(default=0.0, alias="totalEtherSentContracts")
     totalErc20Tnxs: Optional[int] = Field(default=0, alias="totalErc20Tnxs")
+    # Yeni eklenen alanlar
+    minValSent: Optional[float] = Field(default=0.0, alias="minValSent")
+    maxValSent: Optional[float] = Field(default=0.0, alias="maxValSent")
+    minValueReceived: Optional[float] = Field(default=0.0, alias="minValueReceived")
+    maxValueReceived: Optional[float] = Field(default=0.0, alias="maxValueReceived")
+    minValueSentToContract: Optional[float] = Field(default=0.0, alias="minValueSentToContract")
+    maxValSentToContract: Optional[float] = Field(default=0.0, alias="maxValSentToContract")
+    avgValueSentToContract: Optional[float] = Field(default=0.0, alias="avgValueSentToContract")
+    erc20TotalEtherReceived: Optional[float] = Field(default=0.0, alias="erc20TotalEtherReceived")
+    erc20TotalEtherSent: Optional[float] = Field(default=0.0, alias="erc20TotalEtherSent")
 
     class Config:
         populate_by_name = True
 
 
-# Response Model - Spring Boot'taki FraudCheckResponse ile aynı
+# Feature Importance için model
+class FeatureContribution(BaseModel):
+    feature: str
+    importance: float
+    value: float
+    contribution: str  # "high_risk", "low_risk", "neutral"
+
+
+# Response Model - Feature importance eklendi
 class FraudCheckResponse(BaseModel):
     address: Optional[str] = None
     fraud: bool
     fraudProbability: float = Field(alias="fraudProbability")
     normalProbability: float = Field(alias="normalProbability")
     message: Optional[str] = None
+    # Yeni: Model'in karar vermesinde etkili olan feature'lar
+    topFeatures: Optional[List[FeatureContribution]] = Field(default=None, alias="topFeatures")
 
     class Config:
         populate_by_name = True
@@ -89,7 +109,7 @@ def load_model(model_path: str = "ethereum_fraud_model.pkl"):
         
         logger.info(f"✓ Model loaded successfully from {model_path}")
         logger.info(f"✓ Feature count: {len(ml_feature_cols)}")
-        logger.info(f"✓ Features: {ml_feature_cols[:10]}...")  # İlk 10 özelliği göster
+        logger.info(f"✓ Features: {ml_feature_cols[:10]}...")
         
     except Exception as e:
         logger.error(f"Model loading failed: {e}")
@@ -101,26 +121,109 @@ def map_request_to_features(request: FraudCheckRequest) -> dict:
     Spring Boot'tan gelen request'i model özelliklerine map'le
     Dataset'teki sütun isimleriyle eşleştir
     """
-    # Dataset'teki sütun isimleriyle mapping
     feature_mapping = {
+        # Transaction counts
         'Sent tnx': request.sentTnx,
         'Received Tnx': request.receivedTnx,
-        'total Ether sent': request.totalEtherSent,
-        'total ether received': request.totalEtherReceived,
-        'total ether balance': request.totalEtherBalance,
-        'Unique Sent To Addresses': request.uniqueSentToAddresses,
-        'Unique Received From Addresses': request.uniqueReceivedFromAddresses,
-        'Avg val sent': request.avgValSent,
-        'Avg val received': request.avgValReceived,
-        'Time Diff between first and last (Mins)': request.timeDiffFirstLastMins,
+        'total transactions (including tnx to create contract': request.totalTransactions,
+        # Timing
         'Avg min between sent tnx': request.avgMinBetweenSentTnx,
         'Avg min between received tnx': request.avgMinBetweenReceivedTnx,
+        'Time Diff between first and last (Mins)': request.timeDiffFirstLastMins,
+        # Network
+        'Unique Sent To Addresses': request.uniqueSentToAddresses,
+        'Unique Received From Addresses': request.uniqueReceivedFromAddresses,
         'Number of Created Contracts': request.numberOfCreatedContracts,
+        # Sent values
+        'min val sent': request.minValSent,
+        'max val sent': request.maxValSent,
+        'avg val sent': request.avgValSent,
+        'total Ether sent': request.totalEtherSent,
+        # Received values
+        'min value received': request.minValueReceived,
+        'max value received ': request.maxValueReceived,  # Dataset'te sonunda boşluk var
+        'avg val received': request.avgValReceived,
+        'total ether received': request.totalEtherReceived,
+        # Balance
+        'total ether balance': request.totalEtherBalance,
+        # Contract values
+        'min value sent to contract': request.minValueSentToContract,
+        'max val sent to contract': request.maxValSentToContract,
+        'avg value sent to contract': request.avgValueSentToContract,
         'total ether sent contracts': request.totalEtherSentContracts,
-        'total ERC20 tnxs': request.totalErc20Tnxs,
+        # ERC20
+        ' Total ERC20 tnxs': request.totalErc20Tnxs,  # Dataset'te başında boşluk var
+        ' ERC20 total Ether received': request.erc20TotalEtherReceived,
+        ' ERC20 total ether sent': request.erc20TotalEtherSent,
     }
     
     return feature_mapping
+
+
+def get_feature_contributions(features_dict: dict, is_fraud: bool) -> List[FeatureContribution]:
+    """
+    Model'in karar vermesinde etkili olan feature'ları döndür
+    Feature importance * actual value = contribution
+    """
+    contributions = []
+    
+    if ml_model is None or ml_feature_cols is None:
+        return contributions
+    
+    # Model'in feature importance'larını al
+    feature_importances = ml_model.feature_importances_
+    
+    # Her feature için contribution hesapla
+    for i, col in enumerate(ml_feature_cols):
+        importance = feature_importances[i]
+        value = features_dict.get(col, 0)
+        
+        # Sadece önemli feature'ları al (importance > %1)
+        if importance < 0.01:
+            continue
+            
+        # Değer 0 ise skip (bilgi yok)
+        if value == 0:
+            continue
+        
+        # Contribution belirle
+        # Yüksek değerler genelde fraud'a işaret eder (dataset'e göre)
+        if importance > 0.05:  # Çok önemli feature
+            contribution = "high_risk" if is_fraud else "low_risk"
+        elif importance > 0.02:  # Orta önemli
+            contribution = "moderate"
+        else:
+            contribution = "neutral"
+        
+        contributions.append(FeatureContribution(
+            feature=col,
+            importance=round(importance * 100, 2),  # Yüzde olarak
+            value=round(float(value), 6) if isinstance(value, (int, float)) else 0,
+            contribution=contribution
+        ))
+    
+    # Importance'a göre sırala ve ilk 10'u al
+    contributions.sort(key=lambda x: x.importance, reverse=True)
+    return contributions[:10]
+
+
+def get_readable_feature_name(feature: str) -> str:
+    """Feature ismini okunabilir hale getir"""
+    name_mapping = {
+        'Sent tnx': 'Gönderilen İşlem Sayısı',
+        'Received Tnx': 'Alınan İşlem Sayısı',
+        'total Ether sent': 'Toplam Gönderilen ETH',
+        'total ether received': 'Toplam Alınan ETH',
+        'total ether balance': 'Toplam Bakiye',
+        'Unique Sent To Addresses': 'Benzersiz Gönderim Adresi',
+        'Unique Received From Addresses': 'Benzersiz Alım Adresi',
+        'Time Diff between first and last (Mins)': 'Hesap Yaşı (dk)',
+        'Avg min between sent tnx': 'Ort. Gönderim Aralığı',
+        'Avg min between received tnx': 'Ort. Alım Aralığı',
+        'avg val sent': 'Ort. Gönderim Değeri',
+        'avg val received': 'Ort. Alım Değeri',
+    }
+    return name_mapping.get(feature, feature)
 
 
 @app.on_event("startup")
@@ -151,11 +254,36 @@ async def health_check():
     }
 
 
+@app.get("/features")
+async def get_features():
+    """Model'in kullandığı feature'ları ve importance'larını döndür"""
+    if ml_model is None or ml_feature_cols is None:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    
+    feature_importances = ml_model.feature_importances_
+    features = []
+    
+    for i, col in enumerate(ml_feature_cols):
+        features.append({
+            "name": col,
+            "importance": round(feature_importances[i] * 100, 2)
+        })
+    
+    # Importance'a göre sırala
+    features.sort(key=lambda x: x["importance"], reverse=True)
+    
+    return {
+        "total_features": len(features),
+        "features": features
+    }
+
+
 @app.post("/predict", response_model=FraudCheckResponse)
 async def predict_fraud(request: FraudCheckRequest):
     """
     Fraud detection endpoint
     Spring Boot'tan gelen request'i işle ve fraud tahmini yap
+    Artık hangi feature'ların etkili olduğunu da döndürür
     """
     try:
         if ml_model is None or ml_scaler is None:
@@ -187,9 +315,13 @@ async def predict_fraud(request: FraudCheckRequest):
         normal_prob = float(probability[0])
         is_fraud = bool(prediction)
         
+        # Feature contributions hesapla
+        top_features = get_feature_contributions(features_dict, is_fraud)
+        
         logger.info(
             f"Prediction for {request.address}: "
-            f"fraud={is_fraud}, probability={fraud_prob:.4f}"
+            f"fraud={is_fraud}, probability={fraud_prob:.4f}, "
+            f"top_features={len(top_features)}"
         )
         
         # Response oluştur
@@ -198,7 +330,8 @@ async def predict_fraud(request: FraudCheckRequest):
             fraud=is_fraud,
             fraudProbability=fraud_prob,
             normalProbability=normal_prob,
-            message="Prediction successful" if is_fraud else "Address appears normal"
+            message="Prediction successful" if is_fraud else "Address appears normal",
+            topFeatures=top_features
         )
         
         return response
@@ -213,19 +346,13 @@ async def predict_fraud(request: FraudCheckRequest):
 
 @app.post("/batch-predict")
 async def batch_predict(requests: List[FraudCheckRequest]):
-    """
-    Birden fazla adres için toplu tahmin
-    """
+    """Birden fazla adres için toplu tahmin"""
     try:
         if ml_model is None or ml_scaler is None:
-            raise HTTPException(
-                status_code=503,
-                detail="ML model not loaded"
-            )
+            raise HTTPException(status_code=503, detail="ML model not loaded")
         
         results = []
         for req in requests:
-            # Her bir request için predict çağır
             result = await predict_fraud(req)
             results.append(result)
         
@@ -236,18 +363,9 @@ async def batch_predict(requests: List[FraudCheckRequest]):
         
     except Exception as e:
         logger.error(f"Batch prediction error: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Batch prediction failed: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=f"Batch prediction failed: {str(e)}")
 
 
-# Geliştirme için çalıştırma
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(
-        "main:app",  # Bu dosyanın adı main.py ise
-        host="0.0.0.0",
-        port=7900,
-        reload=True  # Development için auto-reload
-    )
+    uvicorn.run("main:app", host="0.0.0.0", port=7900, reload=True)

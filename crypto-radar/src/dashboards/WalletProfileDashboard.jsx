@@ -11,7 +11,8 @@ import CopyableAddress from '../components/CopyableAddress';
 const WalletProfileDashboard = () => {
   const [watchlist, setWatchlist] = useState([]);
   const [selectedWallet, setSelectedWallet] = useState(null);
-  const [walletTxs, setWalletTxs] = useState([]);
+  const [walletTxs, setWalletTxs] = useState([]); // Recent transactions (20)
+  const [allWalletTxs, setAllWalletTxs] = useState([]); // All transactions (for charts)
   const [fraudResult, setFraudResult] = useState(null);
   const [searchInput, setSearchInput] = useState('');
   const [loading, setLoading] = useState(true);
@@ -39,9 +40,17 @@ const WalletProfileDashboard = () => {
 
   const loadWalletTransactions = async (address) => {
     try {
+      // Recent transactions (son 20)
       const txs = await dashboardApi.getTransactionsByAddress(address);
       setWalletTxs(txs);
-    } catch (error) { setWalletTxs([]); }
+      
+      // All transactions (chart'lar için)
+      const allTxs = await dashboardApi.getAllTransactionsByAddress(address);
+      setAllWalletTxs(allTxs);
+    } catch (error) { 
+      setWalletTxs([]); 
+      setAllWalletTxs([]);
+    }
   };
 
   const handleAddAddress = async () => {
@@ -111,11 +120,11 @@ const WalletProfileDashboard = () => {
 
   // Time-based analysis data
   const getActivityTimeline = () => {
-    if (!walletTxs || walletTxs.length === 0) return [];
+    if (!allWalletTxs || allWalletTxs.length === 0) return [];
     
     // Group transactions by date
     const txByDate = {};
-    walletTxs.forEach(tx => {
+    allWalletTxs.forEach(tx => {
       if (tx.blockTimestamp) {
         const date = new Date(tx.blockTimestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         if (!txByDate[date]) {
@@ -136,11 +145,11 @@ const WalletProfileDashboard = () => {
   };
 
   const getHourlyDistribution = () => {
-    if (!walletTxs || walletTxs.length === 0) return [];
+    if (!allWalletTxs || allWalletTxs.length === 0) return [];
     
     // Group by hour of day
     const hourCounts = Array(24).fill(0);
-    walletTxs.forEach(tx => {
+    allWalletTxs.forEach(tx => {
       if (tx.blockTimestamp) {
         const hour = new Date(tx.blockTimestamp).getHours();
         hourCounts[hour]++;
